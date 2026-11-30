@@ -121,7 +121,7 @@ class Reconciler:
         has_odoo_error = any(
             i.code in ("odoo_submit_error", "odoo_mark_error") for i in result.issues
         )
-        if self.idempotency_store and not has_odoo_error:
+        if self.idempotency_store and result.matched and not has_odoo_error:
             po_nums = result.matched_purchase_orders
             self.idempotency_store.mark_processed(
                 idem_key,

@@ -70,6 +70,13 @@ def main(argv=None):
             print(f"Path tidak ditemukan: {args.path}", file=sys.stderr)
             return 1
 
+        if args.submit and not args.odoo_url:
+            print(
+                "Error: --odoo-url wajib diisi saat menggunakan --submit.",
+                file=sys.stderr,
+            )
+            return 1
+
         purchase_orders = _load_purchase_orders(args.po_file)
         tolerance = Decimal(args.tolerance)
         idem_store = IdempotencyStore(args.idempotency_store)
@@ -103,7 +110,13 @@ def main(argv=None):
         for r in results:
             print(f"\n=== {r.invoice.invoice_number} ({r.invoice.supplier_name}) ===")
             print(f"Total: {r.invoice.total_amount} {r.invoice.currency}")
-            print(f"Status: {'SIAP ODOO' if r.odoo_ready else 'PERLU PERBAIKAN'}")
+            if r.odoo_ready:
+                status_label = "SIAP ODOO"
+            elif r.matched:
+                status_label = "NEED_HUMAN_APPROVAL"
+            else:
+                status_label = "DITOLAK / PERLU PERBAIKAN"
+            print(f"Status: {status_label}")
             for issue in r.issues:
                 mark = "!!!" if issue.severity == "error" else ">>>"
                 ref = f" [{issue.line_reference}]" if issue.line_reference else ""

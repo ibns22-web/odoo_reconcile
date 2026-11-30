@@ -150,6 +150,11 @@ def test_quantity_discrepancy_not_odoo_ready():
         ("46500.00", Decimal("46500.00")),
         ("1,250,000.50", Decimal("1250000.50")),
         ("1,250,000", Decimal("1250000")),
+        ("120,000", Decimal("120000")),
+        ("Rp 1.250.000", Decimal("1250000")),
+        ("Rp 120.000", Decimal("120000")),
+        ("IDR 46,500.00", Decimal("46500.00")),
+        ("$1,200.00", Decimal("1200.00")),
         ("150.000", Decimal("150000")),
         ("0.125", Decimal("0.125")),
         ("1250,50", Decimal("1250.50")),
@@ -562,3 +567,117 @@ def test_cli_requires_po_file_and_reads_env_api_key(tmp_path, monkeypatch):
     assert exit_code == 0
     mock_cls.assert_called_once_with("https://odoo.example.com")
     mock_instance.create_draft_vendor_bill.assert_called_once()
+
+
+def test_unmatched_no_po_does_not_lock_idempotency_store(tmp_path):
+    """Faktur yang ditolak karena no_matching_po tidak boleh mengunci idempotency store."""
+    csv_file = tmp_path / "no_po.csv"
+    _write_csv(
+        csv_file,
+        ["INV-NOPO-1,PT Baru,2026-11-20,2026-12-20,1500000,IDR,KA-001,Kabel,10,150000,1500000"],
+    )
+    store = IdempotencyStore(str(tmp_path / "processed.json"))
+    reconciler = Reconciler(idempotency_store=store)
+
+    res_fail = reconciler.reconcile_file(str(csv_file), purchase_orders=[])
+    assert res_fail.matched is False
+    assert any(i.code == "no_matching_po" for i in res_fail.issues)
+    assert store.is_processed("pt baru::INV-NOPO-1") is False
+
+    # Setelah PO ditambahkan, faktur harus bisa diproses ulang
+    pos = [
+        {
+            "po_number": "PO-BARU-1",
+            "supplier_name": "PT Baru",
+            "total_amount": 1500000,
+            "lines": [{"sku": "KA-001", "quantity": 10, "unit_price": 150000}],
+        }
+    ]
+    res_retry = reconciler.reconcile_file(str(csv_file), purchase_orders=pos)
+    assert res_retry.matched is True
+    assert res_retry.odoo_ready is True
+    assert store.is_processed("pt baru::INV-NOPO-1") is True
+
+
+def test_cli_submit_without_odoo_url_returns_error(tmp_path, capsys):
+    """--submit tanpa --odoo-url harus mencetak pesan error ke stderr dan return 1."""
+    csv_file = tmp_path / "nota.csv"
+    _write_csv(
+        csv_file,
+        ["INV-CLI-2,PT Mitra,2026-11-20,2026-12-20,1500000,IDR,KA-001,Kabel,10,150000,1500000"],
+    )
+    po_file = tmp_path / "pos.json"
+    po_file.write_text(json.dumps({"purchase_orders": []}), encoding="utf-8")
+
+    exit_code = cli.main(
+        [
+            "reconcile",
+            str(csv_file),
+            "--po-file",
+            str(po_file),
+            "--submit",
+            "--idempotency-store",
+            str(tmp_path / "idem.json"),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "Error: --odoo-url wajib diisi saat menggunakan --submit." in captured.err
+
+
+def test_cli_status_labels(tmp_path, capsys):
+    """Output terminal CLI harus membedakan SIAP ODOO, NEED_HUMAN_APPROVAL, dan DITOLAK / PERLU PERBAIKAN."""
+    po_file = tmp_path / "pos.json"
+    po_file.write_text(
+        json.dumps(
+            {
+                "purchase_orders": [
+                    {
+                        "po_number": "PO-1",
+                        "supplier_name": "PT Mitra",
+                        "total_amount": 1500000,
+                        "lines": [{"sku": "KA-001", "quantity": 10, "unit_price": 150000}],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    csv_warn = tmp_path / "warn.csv"
+    _write_csv(
+        csv_warn,
+        ["INV-WARN,PT Mitra,2026-11-20,2026-12-20,2000000,IDR,KA-001,Kabel,10,200000,2000000"],
+    )
+    code_warn = cli.main(
+        [
+            "reconcile",
+            str(csv_warn),
+            "--po-file",
+            str(po_file),
+            "--idempotency-store",
+            str(tmp_path / "idem_warn.json"),
+        ]
+    )
+    out_warn = capsys.readouterr().out
+    assert code_warn == 1
+    assert "Status: NEED_HUMAN_APPROVAL" in out_warn
+
+    csv_reject = tmp_path / "reject.csv"
+    _write_csv(
+        csv_reject,
+        ["INV-REJ,PT Asing,2026-11-20,2026-12-20,1500000,IDR,KA-001,Kabel,10,150000,1500000"],
+    )
+    code_reject = cli.main(
+        [
+            "reconcile",
+            str(csv_reject),
+            "--po-file",
+            str(po_file),
+            "--idempotency-store",
+            str(tmp_path / "idem_rej.json"),
+        ]
+    )
+    out_reject = capsys.readouterr().out
+    assert code_reject == 1
+    assert "Status: DITOLAK / PERLU PERBAIKAN" in out_reject

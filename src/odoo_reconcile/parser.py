@@ -29,14 +29,14 @@ def _parse_date(value):
 
 
 _DOT_THOUSANDS_RE = re.compile(r"^-?[1-9]\d{0,2}(\.\d{3})+$")
-_COMMA_THOUSANDS_RE = re.compile(r"^-?[1-9]\d{0,2}(,\d{3}){2,}$")
+_COMMA_THOUSANDS_RE = re.compile(r"^-?[1-9]\d{0,2}(,\d{3})+$")
 
 
 def _parse_decimal(value):
     if value is None:
         return Decimal("0")
     try:
-        text = str(value).strip()
+        text = re.sub(r"[^0-9.,-]", "", str(value).strip())
         if not text:
             return Decimal("0")
         has_dot = "." in text
