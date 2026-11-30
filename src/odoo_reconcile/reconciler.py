@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import List, Optional
@@ -6,7 +7,9 @@ from .idempotency import IdempotencyStore
 from .matcher import match_invoice
 from .models import ReconciliationResult, SupplierInvoice
 from .odoo_client import OdooRestClient
-from .parser import parse_csv_invoice
+from .parser import extract_invoice_from_image, parse_csv_invoice
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 class Reconciler:
@@ -30,7 +33,28 @@ class Reconciler:
         if purchase_orders is None:
             purchase_orders = []
 
-        invoice = parse_csv_invoice(path)
+        ext = Path(path).suffix.lower()
+        if ext in IMAGE_EXTENSIONS:
+            invoice = extract_invoice_from_image(path)
+            if invoice is None:
+                invoice = SupplierInvoice(
+                    invoice_number=Path(path).stem,
+                    supplier_name="",
+                    invoice_date=date.today(),
+                    due_date=None,
+                    total_amount=Decimal("0"),
+                    source_file=path,
+                )
+                result = ReconciliationResult(invoice=invoice, matched=False, odoo_ready=False)
+                result.add_issue(
+                    "error",
+                    "image_extraction_failed",
+                    f"Gagal mengekstrak data faktur dari gambar {path}",
+                )
+                self.results.append(result)
+                return result
+        else:
+            invoice = parse_csv_invoice(path)
 
         # Cek duplikasi via idempotency store
         if self.idempotency_store and self.idempotency_store.is_processed(invoice.invoice_number):
@@ -45,20 +69,20 @@ class Reconciler:
 
         result = match_invoice(invoice, purchase_orders, tolerance=self.tolerance)
 
-        # Kirim ke Odoo jika cocok dan diminta
-        if submit_to_odoo and self.odoo_client:
+        # Kirim Draft Vendor Bill ke Odoo hanya saat invoice cocok dengan PO
+        if submit_to_odoo and self.odoo_client and result.matched:
             bill_data = {
+                "vendor_name": invoice.supplier_name,
                 "invoice_number": invoice.invoice_number,
-                "supplier_name": invoice.supplier_name,
-                "total_amount": str(invoice.total_amount),
+                "invoice_date": invoice.invoice_date.isoformat(),
+                "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
                 "currency": invoice.currency,
-                "lines": [
+                "items": [
                     {
                         "sku": l.sku,
                         "description": l.description,
                         "quantity": str(l.quantity),
                         "unit_price": str(l.unit_price),
-                        "line_total": str(l.line_total),
                     }
                     for l in invoice.lines
                 ],
@@ -70,16 +94,14 @@ class Reconciler:
                     bill_data,
                     idempotency_key=invoice.invoice_number,
                 )
-                vendor_bill_id = str(resp.get("id", invoice.invoice_number))
+                vendor_bill_id = str(resp.get("id", resp.get("vendor_bill_id", invoice.invoice_number)))
             except Exception as exc:
                 result.add_issue("error", "odoo_submit_error", str(exc))
 
-            has_issues = any(i.severity in ("error", "warning") for i in result.issues)
-
-            if vendor_bill_id and has_issues:
-                # Draft Vendor Bill sudah dibuat terlebih dahulu; tandai
-                # NEED_HUMAN_APPROVAL karena ada selisih harga/kuantitas atau error lainnya.
-                reasons = [i.message for i in result.issues if i.severity in ("error", "warning")]
+            if vendor_bill_id and not result.odoo_ready:
+                # Draft Vendor Bill sudah dibuat; tandai NEED_HUMAN_APPROVAL
+                # karena ada selisih harga/kuantitas atau masalah lainnya.
+                reasons = [i.message for i in result.issues]
                 try:
                     self.odoo_client.mark_needs_human_approval(
                         vendor_bill_id=vendor_bill_id,
@@ -87,10 +109,6 @@ class Reconciler:
                     )
                 except Exception as exc:
                     result.add_issue("error", "odoo_mark_error", str(exc))
-            elif not vendor_bill_id:
-                # Tidak dapat membuat Draft Vendor Bill, tandai error saja
-                reasons = [i.message for i in result.issues if i.severity in ("error", "warning")]
-                result.add_issue("error", "odoo_submit_skipped", "; ".join(reasons))
 
         if self.idempotency_store:
             po_nums = result.matched_purchase_orders
@@ -111,6 +129,9 @@ class Reconciler:
     ) -> List[ReconciliationResult]:
         d = Path(directory)
         files = sorted(d.glob("*.csv")) + sorted(d.glob("*.CSV"))
+        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.PNG", "*.JPG", "*.JPEG", "*.WEBP"):
+            files += sorted(d.glob(ext))
+        files = sorted(files)
         results = []
         for f in files:
             results.append(

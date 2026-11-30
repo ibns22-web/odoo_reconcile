@@ -72,7 +72,7 @@ def test_price_discrepancy_not_odoo_ready():
     }]
     result = match_invoice(inv, pos)
     assert result.matched is True
-    assert result.odoo_ready is True  # warning only, no error
+    assert result.odoo_ready is False  # warning price_mismatch -> butuh NEED_HUMAN_APPROVAL
     assert any(i.code == "price_mismatch" for i in result.issues)
 
 

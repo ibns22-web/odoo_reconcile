@@ -29,7 +29,19 @@ def _parse_date(value):
 
 def _parse_decimal(value):
     try:
-        return Decimal(str(value).strip().replace(".", "").replace(",", "."))
+        text = str(value).strip()
+        if not text:
+            return Decimal("0")
+        has_dot = "." in text
+        has_comma = "," in text
+        if has_dot and has_comma:
+            # Format Indonesia: titik pemisah ribuan, koma desimal (1.250.000,50)
+            if text.rfind(",") > text.rfind("."):
+                text = text.replace(".", "").replace(",", ".")
+        elif has_comma:
+            # Koma sebagai pemisah desimal (1.250,00)
+            text = text.replace(",", ".")
+        return Decimal(text)
     except (InvalidOperation, ValueError):
         return Decimal("0")
 

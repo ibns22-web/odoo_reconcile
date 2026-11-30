@@ -25,7 +25,6 @@ def match_invoice(invoice, purchase_orders, tolerance=Decimal("0.01")):
                 f"Jumlah invoice {invoice.total_amount} {invoice.currency} tidak sama dengan "
                 f"PO {po.get('po_number')} yang tercatat {po_total} {invoice.currency}",
             )
-            continue
 
         po_lines = {str(l.get("sku", "")).strip(): l for l in po.get("lines", [])}
         invoice_line_skus = {l.sku for l in invoice.lines if l.sku}
@@ -81,5 +80,7 @@ def match_invoice(invoice, purchase_orders, tolerance=Decimal("0.01")):
 
     result.matched_purchase_orders = matched_pos
     result.matched = not any(i.severity == "error" for i in result.issues)
-    result.odoo_ready = result.matched
+    # Draft bill tetap dibuat (matched=True), tapi butuh NEED_HUMAN_APPROVAL
+    # bila ada selisih harga/kuantitas atau masalah lainnya.
+    result.odoo_ready = result.matched and len(result.issues) == 0
     return result
