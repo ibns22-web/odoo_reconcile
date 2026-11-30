@@ -1,3 +1,0 @@
-invoice_number,supplier_name,invoice_date,due_date,total_amount,currency,sku,description,quantity,unit_price,line_total
-INV-2026-001,PT Mitra Sejahtera,2026-11-20,2026-12-20,4500000,IDR,KA-001,Kabel UTP Cat6,10,150000,1500000
-INV-2026-001,PT Mitra Sejahtera,2026-11-20,2026-12-20,4500000,IDR,SW-002,Switch 24 Port,2,1500000,3000000
