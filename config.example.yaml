@@ -1,0 +1,13 @@
+# Salin ke config.yaml dan isi nilai yang benar sebelum produksi.
+odoo:
+  url: "https://your-odoo-instance.com"
+  database: "your_database"
+  username: "your_username"
+  # Password disarankan diambil dari environment variabel.
+
+matching:
+  tolerance_amount: 0.01
+
+paths:
+  input_dir: "./data/invoices"
+  output_dir: "./output/reports"

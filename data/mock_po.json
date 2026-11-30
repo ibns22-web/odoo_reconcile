@@ -1,0 +1,14 @@
+{
+  "purchase_orders": [
+    {
+      "po_number": "PO-2026-001",
+      "supplier_name": "PT Mitra Sejahtera",
+      "total_amount": 4500000,
+      "currency": "IDR",
+      "lines": [
+        {"sku": "KA-001", "description": "Kabel UTP Cat6", "quantity": 10, "unit_price": 150000, "line_total": 1500000},
+        {"sku": "SW-002", "description": "Switch 24 Port", "quantity": 2, "unit_price": 1500000, "line_total": 3000000}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+[project]
+name = "odoo-reconcile"
+version = "0.1.0"
+description = "Prototype untuk rekonsiliasi nota supplier sebelum masuk ke Odoo ERP"
+requires-python = ">=3.9"
+dependencies = [
+    "pyyaml>=6.0",
+    "requests>=2.31.0"
+]
+
+[project.scripts]
+odoo-reconcile = "odoo_reconcile.cli:main"
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
