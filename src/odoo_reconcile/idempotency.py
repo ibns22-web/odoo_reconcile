@@ -1,6 +1,8 @@
 """Pencatat nomor faktur yang sudah diproses untuk mencegah duplikasi (idempotency)."""
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -15,19 +17,37 @@ class IdempotencyStore:
 
     def _load(self) -> None:
         if self.store_path.exists():
-            try:
-                self._processed = json.loads(self.store_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                self._processed = {}
+            data = json.loads(self.store_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError(
+                    f"Format idempotency store tidak valid (harus JSON object): {self.store_path}"
+                )
+            self._processed = data
         else:
             self._processed = {}
 
     def _save(self) -> None:
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        self.store_path.write_text(
-            json.dumps(self._processed, indent=2, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        payload = json.dumps(self._processed, indent=2, ensure_ascii=False)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.store_path.parent,
+                prefix=f".{self.store_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(payload)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, self.store_path)
+        except Exception:
+            if tmp_path and os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
 
     def is_processed(self, invoice_number: str) -> bool:
         return invoice_number in self._processed

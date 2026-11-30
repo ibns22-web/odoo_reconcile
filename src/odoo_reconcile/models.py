@@ -27,6 +27,7 @@ class SupplierInvoice:
     currency: str = "IDR"
     lines: List[InvoiceLine] = field(default_factory=list)
     source_file: str = ""
+    po_number: Optional[str] = None
 
 
 @dataclass
@@ -52,3 +53,4 @@ class ReconciliationResult:
         ))
         if severity == "error":
             self.matched = False
+            self.odoo_ready = False

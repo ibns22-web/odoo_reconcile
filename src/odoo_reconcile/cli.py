@@ -1,14 +1,34 @@
 """Antarmuka baris perintah untuk odoo-reconcile."""
 
 import argparse
+import json
 import sys
 from decimal import Decimal
 from pathlib import Path
+from typing import List
 
 from .idempotency import IdempotencyStore
 from .odoo_client import OdooRestClient
-from .parser import parse_csv_invoice
 from .reconciler import Reconciler
+
+
+def _load_purchase_orders(po_file: str) -> List[dict]:
+    """Muat daftar Purchase Order dari file JSON."""
+    p = Path(po_file)
+    if not p.exists():
+        raise FileNotFoundError(f"File PO tidak ditemukan: {po_file}")
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        pos = data.get("purchase_orders")
+    elif isinstance(data, list):
+        pos = data
+    else:
+        pos = None
+    if not isinstance(pos, list):
+        raise ValueError(
+            f"Format file PO tidak valid ({po_file}): harus berupa list atau objek dengan kunci 'purchase_orders'."
+        )
+    return pos
 
 
 def _build_parser():
@@ -20,13 +40,17 @@ def _build_parser():
 
     rec = sub.add_parser("reconcile", help="Rekonsiliasi satu atau lebih file nota")
     rec.add_argument("path", help="Path file CSV atau direktori yang berisi file nota")
+    rec.add_argument(
+        "--po-file",
+        type=str,
+        required=True,
+        help="Path ke file JSON daftar Purchase Order",
+    )
     rec.add_argument("--report", action="store_true", help="Tampilkan ringkasan rekonsiliasi")
     rec.add_argument("--tolerance", type=str, default="0.01",
                      help="Toleransi selisih jumlah (default 0.01)")
     rec.add_argument("--odoo-url", type=str, default=None,
                      help="Base URL Odoo REST API (opsional)")
-    rec.add_argument("--odoo-api-key", type=str, default=None,
-                     help="API key Odoo (opsional, default dari env ODOO_API_KEY)")
     rec.add_argument("--submit", action="store_true",
                      help="Kirim hasil ke Odoo (Draft Vendor Bill / NEED_HUMAN_APPROVAL)")
     rec.add_argument("--idempotency-store", type=str,
@@ -41,11 +65,23 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.command == "reconcile":
+        p = Path(args.path)
+        if not p.exists():
+            print(f"Path tidak ditemukan: {args.path}", file=sys.stderr)
+            return 1
+
+        purchase_orders = _load_purchase_orders(args.po_file)
         tolerance = Decimal(args.tolerance)
         idem_store = IdempotencyStore(args.idempotency_store)
         odoo_client = None
         if args.odoo_url:
-            odoo_client = OdooRestClient(args.odoo_url, api_key=args.odoo_api_key)
+            odoo_client = OdooRestClient(args.odoo_url)
+            if args.submit and not odoo_client.api_key:
+                print(
+                    "Error: Environment variable ODOO_API_KEY wajib disetel saat menggunakan --submit.",
+                    file=sys.stderr,
+                )
+                return 1
 
         reconciler = Reconciler(
             tolerance=tolerance,
@@ -53,15 +89,14 @@ def main(argv=None):
             odoo_client=odoo_client,
         )
 
-        p = Path(args.path)
         if p.is_dir():
             results = reconciler.reconcile_directory(
-                str(p), submit_to_odoo=args.submit
+                str(p), purchase_orders=purchase_orders, submit_to_odoo=args.submit
             )
         else:
             results = [
                 reconciler.reconcile_file(
-                    str(p), submit_to_odoo=args.submit
+                    str(p), purchase_orders=purchase_orders, submit_to_odoo=args.submit
                 )
             ]
 

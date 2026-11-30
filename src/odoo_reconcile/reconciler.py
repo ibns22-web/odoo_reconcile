@@ -10,6 +10,7 @@ from .odoo_client import OdooRestClient
 from .parser import extract_invoice_from_image, parse_csv_invoice
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+SUPPORTED_EXTENSIONS = {".csv"} | IMAGE_EXTENSIONS
 
 
 class Reconciler:
@@ -56,8 +57,10 @@ class Reconciler:
         else:
             invoice = parse_csv_invoice(path)
 
+        idem_key = f"{invoice.supplier_name.strip().lower()}::{invoice.invoice_number.strip()}"
+
         # Cek duplikasi via idempotency store
-        if self.idempotency_store and self.idempotency_store.is_processed(invoice.invoice_number):
+        if self.idempotency_store and self.idempotency_store.is_processed(idem_key):
             result = ReconciliationResult(invoice=invoice, matched=False, odoo_ready=False)
             result.add_issue(
                 "error",
@@ -92,9 +95,14 @@ class Reconciler:
             try:
                 resp = self.odoo_client.create_draft_vendor_bill(
                     bill_data,
-                    idempotency_key=invoice.invoice_number,
+                    idempotency_key=idem_key,
                 )
-                vendor_bill_id = str(resp.get("id", resp.get("vendor_bill_id", invoice.invoice_number)))
+                raw_bill_id = resp.get("vendor_bill_id")
+                if raw_bill_id is None:
+                    raw_bill_id = resp.get("id")
+                if raw_bill_id is None:
+                    raw_bill_id = invoice.invoice_number
+                vendor_bill_id = str(raw_bill_id)
             except Exception as exc:
                 result.add_issue("error", "odoo_submit_error", str(exc))
 
@@ -110,10 +118,13 @@ class Reconciler:
                 except Exception as exc:
                     result.add_issue("error", "odoo_mark_error", str(exc))
 
-        if self.idempotency_store:
+        has_odoo_error = any(
+            i.code in ("odoo_submit_error", "odoo_mark_error") for i in result.issues
+        )
+        if self.idempotency_store and not has_odoo_error:
             po_nums = result.matched_purchase_orders
             self.idempotency_store.mark_processed(
-                invoice.invoice_number,
+                idem_key,
                 po_number=po_nums[0] if po_nums else None,
                 status="approved" if result.odoo_ready else "needs_review",
             )
@@ -128,10 +139,10 @@ class Reconciler:
         submit_to_odoo: bool = False,
     ) -> List[ReconciliationResult]:
         d = Path(directory)
-        files = sorted(d.glob("*.csv")) + sorted(d.glob("*.CSV"))
-        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.PNG", "*.JPG", "*.JPEG", "*.WEBP"):
-            files += sorted(d.glob(ext))
-        files = sorted(files)
+        files = sorted(
+            (f for f in d.iterdir() if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS),
+            key=lambda p: p.name.lower(),
+        )
         results = []
         for f in files:
             results.append(

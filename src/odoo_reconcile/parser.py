@@ -3,6 +3,7 @@
 import base64
 import json
 import mimetypes
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -27,7 +28,13 @@ def _parse_date(value):
     raise ValueError(f"Format tanggal tidak dikenali: {value}")
 
 
+_DOT_THOUSANDS_RE = re.compile(r"^-?[1-9]\d{0,2}(\.\d{3})+$")
+_COMMA_THOUSANDS_RE = re.compile(r"^-?[1-9]\d{0,2}(,\d{3}){2,}$")
+
+
 def _parse_decimal(value):
+    if value is None:
+        return Decimal("0")
     try:
         text = str(value).strip()
         if not text:
@@ -35,12 +42,21 @@ def _parse_decimal(value):
         has_dot = "." in text
         has_comma = "," in text
         if has_dot and has_comma:
-            # Format Indonesia: titik pemisah ribuan, koma desimal (1.250.000,50)
             if text.rfind(",") > text.rfind("."):
+                # Format Indonesia: titik pemisah ribuan, koma desimal (1.250.000,50)
                 text = text.replace(".", "").replace(",", ".")
+            else:
+                # Format US/Inggris: koma pemisah ribuan, titik desimal (1,250,000.50)
+                text = text.replace(",", "")
         elif has_comma:
-            # Koma sebagai pemisah desimal (1.250,00)
-            text = text.replace(",", ".")
+            if _COMMA_THOUSANDS_RE.fullmatch(text):
+                text = text.replace(",", "")
+            else:
+                # Koma sebagai pemisah desimal (1250,50)
+                text = text.replace(",", ".")
+        elif has_dot and _DOT_THOUSANDS_RE.fullmatch(text):
+            # Ribuan bertitik tanpa desimal (1.250.000)
+            text = text.replace(".", "")
         return Decimal(text)
     except (InvalidOperation, ValueError):
         return Decimal("0")
@@ -72,6 +88,7 @@ def parse_csv_invoice(path):
     due_date = _parse_date(due_date_raw) if due_date_raw else None
     total_amount = _parse_decimal(first.get("total_amount", first.get("total", "0")))
     currency = first.get("currency", "IDR").strip() or "IDR"
+    po_number = (first.get("po_number") or first.get("no_po") or "").strip() or None
 
     lines = []
     for row in rows:
@@ -92,6 +109,7 @@ def parse_csv_invoice(path):
         currency=currency,
         lines=lines,
         source_file=str(p),
+        po_number=po_number,
     )
 
 
@@ -183,6 +201,9 @@ def extract_invoice_from_image(image_path: str, api_key: Optional[str] = None) -
                 line_total=_parse_decimal(l.get("line_total", 0)),
             ))
 
+        po_raw = parsed.get("po_number")
+        po_number = str(po_raw).strip() if po_raw else None
+
         return SupplierInvoice(
             invoice_number=str(parsed.get("invoice_number", "UNKNOWN")).strip(),
             supplier_name=str(parsed.get("supplier_name", "UNKNOWN")).strip(),
@@ -192,6 +213,7 @@ def extract_invoice_from_image(image_path: str, api_key: Optional[str] = None) -
             currency=str(parsed.get("currency", "IDR")).strip() or "IDR",
             lines=lines,
             source_file=str(p),
+            po_number=po_number,
         )
     except (ValueError, KeyError, TypeError):
         return None
